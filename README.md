@@ -1,5 +1,11 @@
 # Payment webhook → CRM → chat alert
 
+[![tests](https://github.com/joshuavivo/webhook-crm-alert/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/joshuavivo/webhook-crm-alert/actions/workflows/tests.yml)
+
+A payment webhook handler in TypeScript that checks the signature, updates a CRM and posts a
+team chat alert, built so a provider retry doesn't write or alert twice (exceptions in
+[Limits](#limits)). Runs with no accounts or keys; see [Run it](#run-it).
+
 **When a "payment received" alert goes missing, nobody follows up with the customer who just
 paid. When it fires twice, two people chase the same customer.** This sample makes the alert
 and the CRM update happen once under provider retries and failed outbound calls (with the
@@ -30,7 +36,7 @@ I built this sample to show how I handle those four cases. The CRM and chat clie
 with in-memory fakes. They are shaped like a typical contacts API and a typical incoming-webhook
 chat API, but this is not any vendor's code and it needs no accounts or keys.
 
-Text the customer typed (their name, their email) is made safe before it goes into the team
+Text the customer typed (their name, their email) is sanitised before it goes into the team
 chat: one line, no mention or link syntax (`&<>` escaped), and no `@everyone`-style mentions,
 so a name typed at checkout can't ping the channel or add a fake "Payment received" line.
 Ordinary formatting such as `*bold*` still passes through, and a chat app may still turn a

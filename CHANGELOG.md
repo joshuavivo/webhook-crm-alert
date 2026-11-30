@@ -43,6 +43,9 @@ Notable changes. Format follows [Keep a Changelog](https://keepachangelog.com/en
   "51.20 KWD" instead of 5.120. BHD, JOD, KWD, OMR and TND now use three decimals.
 
 ### Changed
+- **`exactly-once-webhooks` bumped to `^0.10.2`.** Serialization errors under REPEATABLE READ /
+  SERIALIZABLE no longer surface to racing callers. This repo uses the default isolation
+  level, so its behaviour is unchanged; the full suite passes against a real Postgres.
 - **`exactly-once-webhooks` is installed from npm** (`^0.10.1`) instead of the v0.10.0
   release tarball URL, now that it is on the registry. The README said it was not.
 - **README names the signature header** (`payment-signature`) and says the timestamp

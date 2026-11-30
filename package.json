@@ -19,6 +19,6 @@
     "typescript": "^7.0.2"
   },
   "dependencies": {
-    "exactly-once-webhooks": "^0.10.1"
+    "exactly-once-webhooks": "^0.10.2"
   }
 }

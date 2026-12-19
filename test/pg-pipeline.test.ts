@@ -400,3 +400,83 @@ test("pg: a sender whose late call succeeds after a takeover doesn't mark it or 
   assert.equal(await aDone, "in_progress");
   assert.equal(a.chat.calls + b.chat.calls, 1);
 });
+
+// The two stalled-sender tests above only reach the case where B has already finished when A
+// returns, so the row is no longer 'sending' and the status condition alone stops A. These two
+// hold B INSIDE its CRM call when A returns. The row is 'sending' for both senders then, and
+// only the lease token can tell A's claim from B's.
+async function stalledThenTakenOver(name: string, aOutcome: "fail" | "succeed") {
+  const committer = await setup({ drain: "deferred" });
+  await committer.deliver(paymentEvent(id(name)));
+  const stepStatus = async () =>
+    (await rows("SELECT status FROM crm_outbox WHERE event_id = $1 AND step = 'crm_upsert'", [id(name)]))[0].status as string;
+
+  let aInCall!: () => void;
+  const aIsInCall = new Promise<void>((r) => (aInCall = r));
+  let releaseA!: () => void;
+  const aMayReturn = new Promise<void>((r) => (releaseA = r));
+  const slowA: CrmClient = {
+    async upsertContact(_f: ContactFields) {
+      aInCall();
+      await aMayReturn;
+      if (aOutcome === "fail") throw new PermanentError("A gave up");
+      return { contactId: "late" };
+    },
+  };
+  let bInCall!: () => void;
+  const bIsInCall = new Promise<void>((r) => (bInCall = r));
+  let releaseB!: () => void;
+  const bMayReturn = new Promise<void>((r) => (releaseB = r));
+  const heldB: CrmClient = {
+    async upsertContact(_f: ContactFields) {
+      bInCall();
+      await bMayReturn;
+      return { contactId: "b" };
+    },
+  };
+
+  const a = await setup({ crm: slowA, leaseMs: 50 });
+  const aDone = a.p.drainEvent(id(name));
+  await aIsInCall;
+  for (let i = 0; ; i++) {
+    const [r] = await rows("SELECT lease_until < now() AS expired FROM crm_outbox WHERE event_id = $1 AND step = 'crm_upsert'", [id(name)]);
+    if (r.expired) break;
+    assert.ok(i < 200, "A's lease never expired");
+    await sleep(10);
+  }
+  const b = await setup({ crm: heldB });
+  const bDone = b.p.drainEvent(id(name));
+  await bIsInCall; // B now holds the step and is inside its call
+
+  releaseA();
+  const aResult = await aDone; // A returns late while B is still in flight
+  const whileBCalls = await stepStatus();
+  releaseB();
+  const bResult = await bDone;
+  const states = await rows("SELECT step, status FROM crm_outbox WHERE event_id = $1 ORDER BY step", [id(name)]);
+  return {
+    aResult, bResult, whileBCalls, a, b,
+    end: states.map((r) => `${r.step}:${r.status}`),
+    letters: (await b.p.deadLetters()).filter((d) => d.eventId === id(name)).length,
+  };
+}
+
+test("pg: a sender whose late call fails while the new holder is still mid-call doesn't dead-letter the step", opts, async () => {
+  const r = await stalledThenTakenOver("tok_fail", "fail");
+  assert.equal(r.aResult, "in_progress");
+  assert.equal(r.whileBCalls, "sending", "A must not touch a step that B holds");
+  assert.equal(r.bResult, "done");
+  assert.deepEqual(r.end, ["chat_alert:sent", "crm_upsert:sent"]);
+  assert.equal(r.letters, 0);
+  assert.equal(r.a.chat.calls + r.b.chat.calls, 1);
+});
+
+test("pg: a sender whose late call succeeds while the new holder is still mid-call doesn't mark the step or send the alert", opts, async () => {
+  const r = await stalledThenTakenOver("tok_ok", "succeed");
+  assert.equal(r.aResult, "in_progress");
+  assert.equal(r.a.chat.calls, 0, "A must not go on to send the alert");
+  assert.equal(r.whileBCalls, "sending", "A must not mark a step that B holds");
+  assert.equal(r.bResult, "done");
+  assert.deepEqual(r.end, ["chat_alert:sent", "crm_upsert:sent"]);
+  assert.equal(r.a.chat.calls + r.b.chat.calls, 1);
+});

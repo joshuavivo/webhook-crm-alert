@@ -16,6 +16,14 @@ Notable changes. Format follows [Keep a Changelog](https://keepachangelog.com/en
   chat post whose reply is lost can still repeat; that gap stays in Limits. 17 tests against
   a real Postgres, run in CI with no skips. The memory path is unchanged and imports nothing
   outside Node.
+- **The lease token is now tested on its own.** The two stalled-sender tests only reach the
+  case where the sender that took over has already finished, so removing just
+  `AND lease_token = $3` from the "mark sent" or dead-letter update left all of them green;
+  the status condition was doing the work. Two new tests hold the new sender inside its CRM
+  call when the stalled sender's late call fails or succeeds. Without the token check the late
+  failure dead-letters the step the other sender holds, and the late success marks it and posts
+  the alert. 19 Postgres tests now, 47 in all. DESIGN.md's note on how the suite was checked is
+  corrected to say this.
 
 ### Fixed
 - **Bad data is rejected at the door.** Zero, negative and out-of-range amounts, a

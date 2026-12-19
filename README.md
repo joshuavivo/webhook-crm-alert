@@ -127,7 +127,7 @@ The schema is in [`schema.sql`](schema.sql). Load it after exactly-once-webhooks
 | `schema.sql` | Tables for the Postgres path. |
 | `src/clients.ts` | CRM and chat interfaces, plus fakes that can be scripted to fail. |
 | `src/server.ts` | `node:http` server on `POST /webhooks/payments`, raw body, 256 KB limit. |
-| `test/` | 45 tests, `node:test`. 17 of them need Postgres. |
+| `test/` | 47 tests, `node:test`. 19 of them need Postgres. |
 
 ## Run it
 
@@ -139,7 +139,7 @@ pool with `connect()` and `query()`.
 ```sh
 npm test                            # node:test, no install needed; the Postgres tests skip
 npm ci && npm run typecheck         # strict typecheck (CI runs this on Node 22 and 24)
-DATABASE_URL=postgres://... npm test   # also runs the 17 Postgres tests (after npm ci)
+DATABASE_URL=postgres://... npm test   # also runs the 19 Postgres tests (after npm ci)
 WEBHOOK_SECRET=dev_only npm start   # listens on :3000 with the in-memory fakes
 ```
 
@@ -172,6 +172,12 @@ with what this does **not** handle — is in [`DESIGN.md`](DESIGN.md).
     its late call fails (no dead letter appears) or succeeds (it doesn't go on to send the
     alert); the outbox ends `sent` either way. A step held under a live lease blocks the
     next step (set by rewriting `lease_until` in the test).
+  - The lease token is tested on its own. In the two cases above the new sender has already
+    finished, so the row is no longer `sending` and the status condition alone stops the late
+    sender. Two more tests hold the new sender inside its CRM call when the late call returns,
+    so the row is `sending` for both and only the token tells them apart: the late call fails
+    and no dead letter appears, or it succeeds and it neither marks the step nor sends the
+    alert. Each ends with both steps `sent` and one alert posted.
   - A failed send after the commit is reported to `onDrainError`, answered 202, and sent later.
     An event with a dead-lettered step waits for its replay. Dead letters and replays work as on
     the memory path.
@@ -180,8 +186,11 @@ I checked that these tests can fail. I removed the step skip, the de-duplication
 check and the backoff one at a time, and each removal turned the matching tests red. For the
 Postgres path I did the same by hand twice: a version that commits the claim in its own
 transaction before writing the event fails the crash test (the claim survives the crash, so the
-retry is refused and the event is never processed), and a version without the lease-token check
-fails the stalled-sender test.
+retry is refused and the event is never processed). For the lease token I removed only
+`AND lease_token = $3` (keeping the status condition) from the "mark sent" update and from the
+dead-letter update, one at a time: the original stalled-sender tests still passed, and the
+matching new test failed each time. Those original tests only fail if the status condition is
+removed too.
 
 ## Limits
 

@@ -178,12 +178,18 @@ flight. The token check keeps the outcome consistent, but the call has gone out 
 ## Testing
 
 `test/` runs under `node:test` and typechecks under `strict` TypeScript in CI on Node 22
-and 24. The memory-path tests need no services. The 17 Postgres tests run when
+and 24. The memory-path tests need no services. The 19 Postgres tests run when
 `DATABASE_URL` is set. CI provides a Postgres 16 service and sets `REQUIRE_POSTGRES=1`, so a
 missing database fails the run instead of skipping it. The crash tests use a pool whose
 COMMIT fails once after the outbox rows are written (before the commit, or after it with the
-reply lost); the stalled-sender test uses a CRM call that outlives a 50 ms lease.
+reply lost); the stalled-sender tests use a CRM call that outlives a 50 ms lease. Two of them
+hold the sender that took over inside its own call when the late call returns, which is the
+only case where the lease token, and not the `sending` status, is what stops the late sender.
 
 The suite was checked by *removing* each safeguard (the step skip, the de-duplication, the
 signature check, the backoff, and on Postgres the single-transaction claim and the
-lease-token check) one at a time and confirming the matching tests turn red.
+lease-token check) one at a time and confirming the matching tests turn red. For the lease
+token that means removing only `AND lease_token = $3` from the "mark sent" update and from the
+dead-letter update, keeping the status condition. The two earlier stalled-sender tests do not
+notice that (the takeover has finished, so the status alone stops the late sender); the two
+tests with the new holder still mid-call do.

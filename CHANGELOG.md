@@ -55,6 +55,12 @@ Notable changes. Format follows [Keep a Changelog](https://keepachangelog.com/en
   "51.20 KWD" instead of 5.120. BHD, JOD, KWD, OMR and TND now use three decimals.
 
 ### Changed
+- **CI cannot hang for hours on a stuck test.** The lease tests wait on promises that only
+  resolve when the other sender reaches its call, so a regression there would wait forever and
+  the job would run to GitHub's six-hour limit without a red test. `npm test` now gives each
+  test 60 seconds, which reports the stuck test as failed, and the workflow job 15 minutes,
+  which ends a run whose process still does not exit.
+  The suite takes a few seconds.
 - **`exactly-once-webhooks` bumped to `^0.10.2`.** Serialization errors under REPEATABLE READ /
   SERIALIZABLE no longer surface to racing callers. This repo uses the default isolation
   level, so its behaviour is unchanged; the full suite passes against a real Postgres.

@@ -127,7 +127,7 @@ The schema is in [`schema.sql`](schema.sql). Load it after exactly-once-webhooks
 | `schema.sql` | Tables for the Postgres path. |
 | `src/clients.ts` | CRM and chat interfaces, plus fakes that can be scripted to fail. |
 | `src/server.ts` | `node:http` server on `POST /webhooks/payments`, raw body, 256 KB limit. |
-| `test/` | 47 tests, `node:test`. 19 of them need Postgres. |
+| `test/` | 48 tests, `node:test`. 19 of them need Postgres. |
 
 ## Run it
 

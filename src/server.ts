@@ -33,7 +33,9 @@ export function createWebhookServer(handler: ReturnType<typeof createHandler>): 
         const header = req.headers[SIGNATURE_HEADER];
         const result = await handler.handleWebhook(Buffer.concat(chunks), Array.isArray(header) ? header[0] : header);
         reply(result.status, result.body);
-      } catch {
+      } catch (err) {
+        // The client only gets a generic body; the cause goes to the log so a failure isn't invisible.
+        console.error("webhook handler failed:", err);
         reply(500, { error: "internal error" });
       }
     });

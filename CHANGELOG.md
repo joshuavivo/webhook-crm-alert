@@ -22,10 +22,14 @@ Notable changes. Format follows [Keep a Changelog](https://keepachangelog.com/en
   the status condition was doing the work. Two new tests hold the new sender inside its CRM
   call when the stalled sender's late call fails or succeeds. Without the token check the late
   failure dead-letters the step the other sender holds, and the late success marks it and posts
-  the alert. 19 Postgres tests now, 47 in all. DESIGN.md's note on how the suite was checked is
+  the alert. That makes 19 Postgres tests. DESIGN.md's note on how the suite was checked is
   corrected to say this.
 
 ### Fixed
+- **An unexpected failure in the handler is logged.** `src/server.ts` answered 500 for any
+  error from `handleWebhook` and wrote nothing down, so the cause was invisible. It now
+  logs the error with `console.error` before replying. The response body is unchanged
+  (`internal error`, no details to the client).
 - **Bad data is rejected at the door.** Zero, negative and out-of-range amounts, a
   negative timestamp and a non-letter currency were accepted and posted a "Payment
   received" alert. `created` was only checked to be a number, so `created: 1e15`

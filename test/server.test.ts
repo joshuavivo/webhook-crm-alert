@@ -57,3 +57,27 @@ test("over HTTP: a body over 256 KiB is refused with 413 and nothing is written"
   assert.equal(crm.calls, 0);
   assert.equal(store.get("evt_big"), undefined);
 });
+
+test("over HTTP: a handler that throws is answered 500 with a generic body, and the error is logged", async (t) => {
+  const logged: unknown[][] = [];
+  const original = console.error;
+  console.error = (...args: unknown[]) => void logged.push(args);
+  t.after(() => {
+    console.error = original;
+  });
+  const boom = new Error("database exploded: secret detail");
+  const server = createWebhookServer({
+    async handleWebhook() {
+      throw boom;
+    },
+  } as unknown as ReturnType<typeof import("../src/handler.ts").createHandler>).listen(0);
+  t.after(() => server.close());
+  await new Promise((r) => server.once("listening", r));
+  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const body = paymentEvent("evt_boom");
+  const res = await fetch(base + WEBHOOK_PATH, { method: "POST", body, headers: { [SIGNATURE_HEADER]: signed(body) } });
+  assert.equal(res.status, 500);
+  assert.equal(await res.text(), JSON.stringify({ error: "internal error" }));
+  assert.equal(logged.length, 1);
+  assert.ok(logged[0].includes(boom), "the thrown error is logged");
+});

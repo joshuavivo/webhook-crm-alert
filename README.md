@@ -184,7 +184,7 @@ with what this does **not** handle — is in [`DESIGN.md`](DESIGN.md).
 
 I checked that these tests can fail. I removed the step skip, the de-duplication, the signature
 check and the backoff one at a time, and each removal turned the matching tests red. For the
-Postgres path I did the same by hand twice: a version that commits the claim in its own
+Postgres path I did the same by hand. A version that commits the claim in its own
 transaction before writing the event fails the crash test (the claim survives the crash, so the
 retry is refused and the event is never processed). For the lease token I removed only
 `AND lease_token = $3` (keeping the status condition) from the "mark sent" update and from the

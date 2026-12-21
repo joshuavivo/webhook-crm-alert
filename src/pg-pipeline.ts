@@ -15,7 +15,7 @@ import { createPostgresStore, type Pool, type PoolClient, type Queryable } from 
 import type { ChatClient, CrmClient } from "./clients.ts";
 import { PermanentError } from "./clients.ts";
 import { HANDLED, STEPS, checkRequest, performStep, type HandlerResult, type PaymentEvent } from "./handler.ts";
-import { RetriesExhausted, errorMessage, withRetry, type RetryOptions } from "./retry.ts";
+import { RetriesExhausted, attemptTimeout, errorMessage, withRetry, type RetryOptions } from "./retry.ts";
 import type { DeadLetter, Step } from "./store.ts";
 
 export type PgDeps = {
@@ -30,8 +30,8 @@ export type PgDeps = {
    *  "deferred" only commits and answers 202; a worker calls drainPending(). */
   drain?: "inline" | "deferred";
   /** How long a sender holds an outbox row while calling out, in ms. Should be longer
-   *  than the slowest call plus all its retries: when it runs out, another sender takes
-   *  the row and repeats the call. Default 60000. */
+   *  than one step can take: attempts x attemptTimeoutMs plus the backoff waits. When it
+   *  runs out, another sender takes the row and repeats the call. Default 60000. */
   leaseMs?: number;
   /** Called when sending an event's calls fails for a reason other than the calls
    *  themselves (the database, say). The event stays queued. Default: console.error. */
@@ -48,6 +48,7 @@ export function createPostgresPipeline(deps: PgDeps) {
     throw new Error(`leaseMs must be a positive integer, got ${String(deps.leaseMs)}`);
   }
   const store = createPostgresStore(deps.pool);
+  attemptTimeout(deps.retry); // a bad value fails here, not on the first event
   const retryOpts: RetryOptions = { ...deps.retry, isRetryable: (e) => !(e instanceof PermanentError) };
   const onDrainError = deps.onDrainError ?? ((err, id) => console.error(`drain failed for ${id}:`, err));
   // Reporting must never break draining or turn a committed event into a 500.
@@ -129,7 +130,7 @@ export function createPostgresPipeline(deps: PgDeps) {
 
       // No transaction is open during the call: the row is held by its lease, not a lock.
       try {
-        await withRetry(() => performStep(step, event, deps), retryOpts);
+        await withRetry((signal) => performStep(step, event, deps, signal), retryOpts);
       } catch (err) {
         const attempts = err instanceof RetriesExhausted ? err.attempts : 1;
         const cause = err instanceof RetriesExhausted ? err.lastError : err;

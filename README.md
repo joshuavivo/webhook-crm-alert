@@ -12,7 +12,7 @@ and the CRM update happen once under provider retries and failed outbound calls 
 exceptions listed below), and when something fails, it lands in a dead-letter list
 (`store.deadLetters()`) that a person or a script can replay (`replayDeadLetter`); there is no
 UI or route for it. With the default in-memory store, three gaps remain: a crash
-mid-processing, a restart, and a chat post whose reply is lost. The [Postgres
+mid-processing, a restart, and a chat post whose reply is lost or late. The [Postgres
 path](#the-postgres-path), built on
 [exactly-once-webhooks](https://github.com/joshuavivo/exactly-once-webhooks) and an outbox,
 closes the first two, provided something runs its `drainPending()` on a schedule. The third
@@ -26,9 +26,9 @@ things go wrong:
   refused before it touches anything.
 - **Providers retry.** The same event can arrive twice, or twice at the same moment. A retry
   must not create a second CRM write or a second alert.
-- **Outbound calls fail.** The CRM times out, the chat API returns a 503. Those calls should be
-  retried with backoff, and when retries run out the event should land somewhere a person can
-  see it and replay it. It should not disappear into a log line.
+- **Outbound calls fail.** The CRM never answers, the chat API returns a 503. A stuck call should
+  be cut off, and a failed one retried with backoff, and when retries run out the event should
+  land somewhere a person can see it and replay it. It should not disappear into a log line.
 - **Half-finished work.** If the CRM write succeeded and the alert failed, a replay must post
   the alert *without* writing to the CRM again.
 
@@ -55,7 +55,9 @@ paste cleanly; that is the price of `x@everyone.com` not pinging the channel.
    cannot both win. (In a database this is a unique key with `INSERT … ON CONFLICT DO NOTHING`.)
 3. **Run the steps in order:** CRM upsert, then chat alert. Each step that succeeds is recorded
    against the event.
-4. **Retry each outbound call** with exponential backoff. `server.ts` allows 4 attempts, so
+4. **Time-limit and retry each outbound call.** An attempt with no answer after
+   `attemptTimeoutMs` (default 10 s) counts as a failure. The client is handed an `AbortSignal`,
+   so one that passes it to `fetch` has the request cancelled. Failures are retried with exponential backoff. `server.ts` allows 4 attempts, so
    a call that keeps failing waits 200 ms, 400 ms, then 800 ms between tries. Each wait is
    capped at `maxDelayMs` (2 s there), which only matters with more attempts. Errors marked
    permanent, like a 400, are not retried.
@@ -121,13 +123,13 @@ The schema is in [`schema.sql`](schema.sql). Load it after exactly-once-webhooks
 |---|---|
 | `src/signature.ts` | Sign and verify, with timestamp tolerance and rotation. |
 | `src/handler.ts` | The pipeline: verify, claim, steps, dead-letter, replay. |
-| `src/retry.ts` | `withRetry` with exponential backoff; sleep is injected so tests run instantly. |
+| `src/retry.ts` | `withRetry`: a time limit per attempt and exponential backoff; the backoff sleep is injected so tests don't wait for it. |
 | `src/store.ts` | Event and dead-letter store interface, plus the in-memory version. |
 | `src/pg-pipeline.ts` | The Postgres path: claim + outbox in one transaction, then the calls. |
 | `schema.sql` | Tables for the Postgres path. |
 | `src/clients.ts` | CRM and chat interfaces, plus fakes that can be scripted to fail. |
 | `src/server.ts` | `node:http` server on `POST /webhooks/payments`, raw body, 256 KB limit. |
-| `test/` | 48 tests, `node:test`. 19 of them need Postgres. |
+| `test/` | 56 tests, `node:test`. 21 of them need Postgres. |
 
 ## Run it
 
@@ -139,7 +141,7 @@ pool with `connect()` and `query()`.
 ```sh
 npm test                            # node:test, no install needed; the Postgres tests skip
 npm ci && npm run typecheck         # strict typecheck (CI runs this on Node 22 and 24)
-DATABASE_URL=postgres://... npm test   # also runs the 19 Postgres tests (after npm ci)
+DATABASE_URL=postgres://... npm test   # also runs the 21 Postgres tests (after npm ci)
 WEBHOOK_SECRET=dev_only npm start   # listens on :3000 with the in-memory fakes
 ```
 
@@ -156,6 +158,9 @@ with what this does **not** handle — is in [`DESIGN.md`](DESIGN.md).
   and none of them writes anything.
 - A replayed event writes nothing, and two concurrent deliveries of one event do the work once.
 - A transient failure is retried on the expected backoff schedule and then succeeds.
+- A call that never answers is cut off and counted as a failed attempt. One test runs a real HTTP
+  server that never replies, with a client that passes the signal to `fetch`: both requests are
+  closed and the event is dead-lettered.
 - A call that keeps failing is retried, then dead-lettered with its step, attempts and error.
   A permanent error is dead-lettered on the first try.
 - When the CRM write succeeds and the alert fails, neither a provider retry nor a manual replay
@@ -200,18 +205,28 @@ removed too.
   stays in `processing`, and a provider retry is acknowledged as a duplicate. On the Postgres
   path the claim and the work commit together, and unsent calls are picked up by
   `drainPending()`.
-- On the Postgres path the lease (`leaseMs`, default 60 s) should be longer than a call plus all
-  its retries. If it runs out mid-call, a second sender takes the step over and repeats the
-  call. The token check stops the late sender from changing the outcome, but the call itself
-  has gone out twice.
+- On the Postgres path the lease (`leaseMs`, default 60 s) should be longer than one step can
+  take: `attempts` × `attemptTimeoutMs` plus the backoff waits (41.4 s for 4 attempts at the
+  10 s default with `server.ts`'s backoff). Nothing checks this for you. If it runs out
+  mid-call, a second sender takes the step over and repeats the call. The token check stops the
+  late sender from changing the outcome, but the call itself has gone out twice.
 - `drainPending()` reads every due event in one query, with no limit, and sends them one at a
   time. A production worker would take a bounded batch (`LIMIT` with `FOR UPDATE SKIP LOCKED`)
   and send events in parallel.
 - If the CRM write succeeds but the response is lost, the retry calls upsert again. That is
   safe because an upsert keyed on email is idempotent on the CRM side. A non-idempotent call
   would need its own idempotency key.
-- If the chat post goes through but its reply is lost (a timeout), the retry posts it again and
-  the alert appears twice. The chat step has no idempotency key; a real version would add one.
+- A timeout can only cancel a request if the client uses the signal. One that ignores it is
+  abandoned: the retry starts while the old call may still be running, and the old call may
+  still take effect. Even a cancelled request may already have been processed on the other side.
+- On the memory path, and on the Postgres path with the default `drain: "inline"`, the calls run
+  inside the webhook request, so slow calls hold the provider's request open: up to 41.4 s per
+  step with `server.ts`'s settings. The provider may give up and resend; the resend is a
+  duplicate and the first delivery carries on.
+- If the chat post goes through but its reply is lost or arrives after the time limit, the retry
+  posts it again, so the alert can appear once per attempt (up to 4 times with `server.ts`'s
+  settings), and replaying the dead letter can post it again. The chat step has no idempotency
+  key; a real version would add one.
 - A signed event that fails validation (say a $0 payment) gets a 400 and is not stored. The
   provider keeps retrying it and shows it as failing in its own dashboard; this sample keeps no
   record of it. A real version would also log or store rejected payloads.

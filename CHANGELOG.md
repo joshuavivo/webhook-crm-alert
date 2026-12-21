@@ -26,6 +26,16 @@ Notable changes. Format follows [Keep a Changelog](https://keepachangelog.com/en
   corrected to say this.
 
 ### Fixed
+- **A stuck outbound call no longer hangs the event.** The README and the repo description listed
+  outbound timeouts as handled, but nothing in the code set one: `withRetry` waited on each call for
+  as long as it took, and the only test threw an error whose text was "timeout". A CRM or chat API
+  that took the request and never answered held the event open until something else ended the
+  connection. Each attempt now has a limit (`retry.attemptTimeoutMs`, default 10 s). When it runs
+  out, the attempt counts as a failure and goes through the usual retry and dead-letter rules. The
+  CRM and chat clients get a new last argument, `{ signal }`, an `AbortSignal` to pass to `fetch`.
+  The cost: a chat API that accepts posts but answers after the limit now gets the alert once per
+  attempt, since the chat post has no idempotency key (see Limits). 8 new tests, 2 of them on
+  Postgres (21 Postgres tests in all), and one against a real HTTP server that never replies.
 - **An unexpected failure in the handler is logged.** `src/server.ts` answered 500 for any
   error from `handleWebhook` and wrote nothing down, so the cause was invisible. It now
   logs the error with `console.error` before replying. The response body is unchanged

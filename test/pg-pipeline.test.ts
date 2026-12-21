@@ -51,6 +51,7 @@ type SetupOpts = {
   drain?: "inline" | "deferred";
   attempts?: number;
   leaseMs?: number;
+  attemptTimeoutMs?: number;
   crm?: CrmClient;
   onDrainError?: (err: unknown, eventId: string) => void;
 };
@@ -64,7 +65,7 @@ async function setup(opts: SetupOpts = {}) {
     crm: opts.crm ?? crm,
     chat,
     pool: opts.pool ?? pool,
-    retry: { attempts: opts.attempts ?? 3, baseDelayMs: 1, maxDelayMs: 1, sleep: async () => {} },
+    retry: { attempts: opts.attempts ?? 3, baseDelayMs: 1, maxDelayMs: 1, sleep: async () => {}, attemptTimeoutMs: opts.attemptTimeoutMs },
     alertChannel: "#payments",
     now: () => NOW,
     drain: opts.drain,
@@ -322,6 +323,26 @@ test("pg: a sender that stalls past its lease can't overwrite the sender that to
   const states = await rows("SELECT step, status FROM crm_outbox WHERE event_id = $1 ORDER BY step", [id("stale")]);
   assert.deepEqual(states.map((r) => `${r.step}:${r.status}`), ["chat_alert:sent", "crm_upsert:sent"]);
   assert.equal((await b.p.deadLetters()).filter((d) => d.eventId === id("stale")).length, 0);
+});
+
+test("pg: a CRM call that never answers is timed out and dead-lettered, and a replay sends it", opts, async () => {
+  const hung = await setup({ attempts: 2, attemptTimeoutMs: 20, crm: { upsertContact: () => new Promise(() => {}) } });
+  const res = await hung.deliver(paymentEvent(id("hung")));
+  assert.deepEqual(res, { status: 202, body: { received: true, status: "dead_lettered" } });
+  assert.equal(hung.chat.calls, 0);
+  const [dl] = (await hung.p.deadLetters()).filter((d) => d.eventId === id("hung"));
+  assert.equal(dl.step, "crm_upsert");
+  assert.equal(dl.attempts, 2);
+  assert.equal(dl.error, "timed out after 20 ms");
+
+  const healthy = await setup();
+  assert.equal(await healthy.p.replayDeadLetter(id("hung")), "done");
+  assert.equal(healthy.crm.calls, 1);
+  assert.equal(healthy.chat.calls, 1);
+});
+
+test("pg: attemptTimeoutMs is checked when the pipeline is created", opts, async () => {
+  await assert.rejects(setup({ attemptTimeoutMs: 0 }), /attemptTimeoutMs must be an integer/);
 });
 
 test("pg: leaseMs must be a positive integer", opts, async () => {

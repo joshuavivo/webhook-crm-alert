@@ -3,13 +3,17 @@
 
 export type ContactFields = { email: string; name?: string; lastPaymentCents?: number; lastPaymentAt?: string };
 
+/** `signal` is aborted when the attempt runs out of time. Pass it to `fetch` (or whatever makes
+ *  the request) so the request is cancelled; a client that ignores it is abandoned instead. */
+export type CallOptions = { signal: AbortSignal };
+
 export interface CrmClient {
   /** Create the contact, or update it if one with this email exists. Returns the CRM's contact id. */
-  upsertContact(fields: ContactFields): Promise<{ contactId: string }>;
+  upsertContact(fields: ContactFields, options: CallOptions): Promise<{ contactId: string }>;
 }
 
 export interface ChatClient {
-  postMessage(channel: string, text: string): Promise<void>;
+  postMessage(channel: string, text: string, options: CallOptions): Promise<void>;
 }
 
 /** Thrown by a client for a failure that retrying will not fix (bad request, auth). */

@@ -1,4 +1,4 @@
-import { FakeChat, FakeCrm } from "../src/clients.ts";
+import { FakeChat, FakeCrm, type CrmClient } from "../src/clients.ts";
 import { createHandler } from "../src/handler.ts";
 import { sign } from "../src/signature.ts";
 import { MemoryStore } from "../src/store.ts";
@@ -7,17 +7,17 @@ export const SECRET = "whsec_test_only_not_a_real_secret";
 export const NOW = new Date("2026-01-15T12:00:00Z");
 export const NOW_SEC = Math.floor(NOW.getTime() / 1000);
 
-export function setup(attempts = 3) {
+export function setup(attempts = 3, opts: { crm?: CrmClient; attemptTimeoutMs?: number } = {}) {
   const crm = new FakeCrm();
   const chat = new FakeChat();
   const store = new MemoryStore();
   const sleeps: number[] = [];
   const handler = createHandler({
     secret: SECRET,
-    crm,
+    crm: opts.crm ?? crm,
     chat,
     store,
-    retry: { attempts, baseDelayMs: 100, maxDelayMs: 1000, sleep: async (ms) => void sleeps.push(ms) },
+    retry: { attempts, baseDelayMs: 100, maxDelayMs: 1000, sleep: async (ms) => void sleeps.push(ms), attemptTimeoutMs: opts.attemptTimeoutMs },
     alertChannel: "#payments",
     now: () => NOW,
   });

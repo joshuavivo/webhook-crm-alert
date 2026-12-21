@@ -3,7 +3,7 @@
 // the last attempt stopped instead of starting over.
 import type { ChatClient, CrmClient } from "./clients.ts";
 import { PermanentError } from "./clients.ts";
-import { RetriesExhausted, errorMessage, withRetry, type RetryOptions } from "./retry.ts";
+import { RetriesExhausted, attemptTimeout, errorMessage, withRetry, type RetryOptions } from "./retry.ts";
 import { verifySignature } from "./signature.ts";
 import type { EventStore, Step } from "./store.ts";
 
@@ -30,6 +30,7 @@ const HANDLED_TYPE = "payment.succeeded";
 const STEPS: Step[] = ["crm_upsert", "chat_alert"];
 
 export function createHandler(deps: Deps) {
+  attemptTimeout(deps.retry); // a bad value fails here, not on the first event
   const retryOpts: RetryOptions = { ...deps.retry, isRetryable: (e) => !(e instanceof PermanentError) };
 
   // rawBody is the bytes as received. Pass a Buffer from an HTTP server: decoding it to a
@@ -68,7 +69,7 @@ export function createHandler(deps: Deps) {
     for (const step of STEPS) {
       if (deps.store.get(event.id)!.completedSteps.includes(step)) continue;
       try {
-        await withRetry(() => perform(step, event), retryOpts);
+        await withRetry((signal) => performStep(step, event, deps, signal), retryOpts);
         deps.store.markStep(event.id, step);
       } catch (err) {
         const attempts = err instanceof RetriesExhausted ? err.attempts : 1;
@@ -81,8 +82,6 @@ export function createHandler(deps: Deps) {
     deps.store.setStatus(event.id, "done");
     return "done";
   }
-
-  const perform = (step: Step, event: PaymentEvent) => performStep(step, event, deps);
 
   return { handleWebhook, replayDeadLetter };
 }
@@ -120,21 +119,25 @@ export async function performStep(
   step: Step,
   event: PaymentEvent,
   deps: Pick<Deps, "crm" | "chat" | "alertChannel">,
+  signal: AbortSignal,
 ): Promise<void> {
   const d = event.data;
   if (step === "crm_upsert") {
-    await deps.crm.upsertContact({
-      email: d.customer_email,
-      name: d.customer_name,
-      lastPaymentCents: d.amount_cents,
-      lastPaymentAt: new Date(event.created * 1000).toISOString(),
-    });
+    await deps.crm.upsertContact(
+      {
+        email: d.customer_email,
+        name: d.customer_name,
+        lastPaymentCents: d.amount_cents,
+        lastPaymentAt: new Date(event.created * 1000).toISOString(),
+      },
+      { signal },
+    );
   } else {
     const email = chatSafe(d.customer_email);
     // Parentheses, not <...>: customer text inside raw angle brackets can form a chat token
     // (an email of "!channel|a@b.co" became Slack's <!channel|...> mention).
     const who = d.customer_name ? `${chatSafe(d.customer_name)} (${email})` : email;
-    await deps.chat.postMessage(deps.alertChannel, `Payment received: ${formatMoney(d.amount_cents, d.currency)} from ${who} (event ${chatSafe(event.id)})`);
+    await deps.chat.postMessage(deps.alertChannel, `Payment received: ${formatMoney(d.amount_cents, d.currency)} from ${who} (event ${chatSafe(event.id)})`, { signal });
   }
 }
 

@@ -28,8 +28,8 @@ flowchart TD
 
 A provider retries until it gets a 2xx, so the same event arrives more than once.
 Two mechanisms make the effects happen once under redelivery and failed calls
-(the exceptions, a crash mid-processing and a chat post whose reply is lost, are in
-the failure model below):
+(the exceptions, a crash mid-processing and a chat post whose reply is lost or late,
+are in the failure model below):
 
 1. **Claim.** The first delivery inserts an event record; the check and the insert
    are one synchronous block, so two simultaneous deliveries cannot both win (the
@@ -76,7 +76,8 @@ second copy of work we already own. A person (or a sweep) calls
 `withRetry` tries up to `attempts` times with exponential backoff (sleep is
 injected, so tests run instantly and assert the exact schedule). An error marked
 `PermanentError` — a 400, an auth failure — is not retried; it dead-letters on the
-first try, because retrying it would only waste time.
+first try, because retrying it would only waste time. Each attempt is also cut off
+after `attemptTimeoutMs` (default 10 s), which counts as a failed attempt.
 
 ## Signatures
 
@@ -93,6 +94,7 @@ verification, because re-serialising would change the bytes and break the HMAC.
 |---|---|
 | Forged / tampered / missing / stale-timestamp request | Signature check; nothing is claimed |
 | Duplicate or concurrent delivery | Atomic claim → `200 duplicate` |
+| Outbound call that never answers | Cut off after `attemptTimeoutMs` (default 10 s) and counted as a failed attempt |
 | Transient outbound failure (timeout, 503) | Retry with backoff (a chat post that was delivered but timed out is posted again; see below) |
 | Permanent outbound failure (400, auth) | Dead-letter on first try |
 | Half-finished event (CRM ok, chat failed) | Per-step checkpoints; replay skips CRM |
@@ -106,10 +108,10 @@ What it does **not** handle:
 - **A restart (memory path).** The record of handled events is in memory, so after a
   deploy a provider retry of an already-handled event runs it, and alerts, again. The
   Postgres path keeps the record in the database (below).
-- **A lost chat response.** If the chat API received the post but the response
-  timed out, the retry posts it again, so the alert appears twice. Retrying is right
-  for the CRM upsert (idempotent) but not for the chat post, which has no idempotency
-  key here.
+- **A lost or late chat response.** If the chat API received the post but no response
+  arrived within the limit, the retry posts it again, so the alert can appear once per
+  attempt, and again on a replay. Retrying is right for the CRM upsert (idempotent) but
+  not for the chat post, which has no idempotency key here.
 
 - **Durability (memory path).** The store is in memory, so a restart loses
   everything. The Postgres path is the durable version.
@@ -171,14 +173,14 @@ What this does not fix: the calls themselves are at-least-once. A sender that di
 call went out but before marking the row `sent` leaves a `sending` row; once its lease
 expires, another sender repeats the call. For the CRM upsert (keyed on email) that is
 harmless. For the chat post it is the duplicate-alert gap above, which needs an idempotency
-key on the chat side. The lease should also outlast a call and all its retries (`leaseMs`,
-default 60 s). If it doesn't, a slow sender's step is taken over while its call is still in
+key on the chat side. The lease (`leaseMs`, default 60 s) should also outlast the longest a
+step can take: `attempts` × `attemptTimeoutMs` plus the backoff waits. If it doesn't, a slow sender's step is taken over while its call is still in
 flight. The token check keeps the outcome consistent, but the call has gone out twice.
 
 ## Testing
 
 `test/` runs under `node:test` and typechecks under `strict` TypeScript in CI on Node 22
-and 24. The memory-path tests need no services. The 19 Postgres tests run when
+and 24. The memory-path tests need no services. The 21 Postgres tests run when
 `DATABASE_URL` is set. CI provides a Postgres 16 service and sets `REQUIRE_POSTGRES=1`, so a
 missing database fails the run instead of skipping it. The crash tests use a pool whose
 COMMIT fails once after the outbox rows are written (before the commit, or after it with the

@@ -5,6 +5,8 @@ Notable changes. Format follows [Keep a Changelog](https://keepachangelog.com/en
 ## [Unreleased]
 
 ### Added
+- `npm run demo` (`examples/demo.ts`), with a test that pins its output.
+- The README opens with a recording of the demo; the detail is folded below it.
 - **A Postgres path (`src/pg-pipeline.ts`, `schema.sql`).** The claim goes through
   [exactly-once-webhooks](https://github.com/joshuavivo/exactly-once-webhooks)' Postgres store,
   and the event row and one outbox row per step commit in the same transaction. Nothing

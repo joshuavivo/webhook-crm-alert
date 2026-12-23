@@ -2,6 +2,40 @@
 
 [![tests](https://github.com/joshuavivo/webhook-crm-alert/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/joshuavivo/webhook-crm-alert/actions/workflows/tests.yml)
 
+**When a "payment received" alert goes missing, nobody follows up. When it fires twice, two people chase the same customer.**
+
+This takes a payment webhook, updates the CRM and posts an alert to the team chat. If the CRM or chat is down, it saves the event so it can be finished later.
+
+![A forged request is refused. A real payment is saved while chat is down. A second delivery is ignored. A replay posts one alert without a second CRM write.](docs/demo.gif)
+
+*Real output of `npm run demo`, slowed down, with captions added. The CRM and chat are stand-ins.*
+
+## Try it
+
+```sh
+git clone https://github.com/joshuavivo/webhook-crm-alert.git
+cd webhook-crm-alert
+npm run demo
+```
+
+Node.js 22.18 or newer. No accounts, keys or install needed for the demo.
+
+## What it does
+
+- **Refuses forged requests** before they touch anything.
+- **Handles a repeat delivery once:** no second CRM write, no second alert.
+- **Retries when the CRM or chat is down**, then saves the event so it can be replayed.
+- **Picks up where it stopped:** a replay skips the steps that already worked.
+
+The main gap: if the chat app posts the alert but its answer is lost, the alert can show twice. By default events are kept in memory; a [Postgres version](#the-postgres-path) survives a crash. See [Limits](#limits).
+
+## More detail
+
+Click a line to open it.
+
+<details>
+<summary><a name="background"></a><b>Background</b></summary>
+
 A payment webhook handler in TypeScript that checks the signature, updates a CRM and posts a
 team chat alert, built so a provider retry doesn't write or alert twice (exceptions in
 [Limits](#limits)). Runs with no accounts or keys; see [Run it](#run-it).
@@ -44,7 +78,10 @@ bare URL in a name into a link. An email at a domain starting with `here`, `ever
 `channel` is shown with a hidden zero-width character after the `@`, so a copy of it won't
 paste cleanly; that is the price of `x@everyone.com` not pinging the channel.
 
-## How it works
+</details>
+
+<details>
+<summary><a name="how-it-works"></a><b>How it works</b></summary>
 
 1. **Verify.** The `payment-signature` header is `t=<unix seconds>,v1=<hex HMAC-SHA256>` over
    `"<t>.<raw body>"`. The check uses the exact bytes received, compares in constant time,
@@ -69,7 +106,10 @@ paste cleanly; that is the price of `x@everyone.com` not pinging the channel.
 
 Amounts are integers in the currency's smallest unit end to end (cents for USD, whole yen for JPY, fils for KWD). A float, zero, negative or out-of-range amount, a currency that isn't three letters, an email that isn't shaped like one, a non-text or overlong name, and a timestamp no clock can show are rejected at the door with a 400, before the event id is claimed, so impossible data neither posts a bogus alert nor gets retried into the dead letter.
 
-## The Postgres path
+</details>
+
+<details>
+<summary><a name="the-postgres-path"></a><b>The Postgres path</b></summary>
 
 `src/pg-pipeline.ts` is the same handler with the record of handled events in Postgres. It is
 a library function with tests; `server.ts` still runs the memory path. Three terms:
@@ -117,7 +157,10 @@ repo, with tests that hold it to its claims.
 The schema is in [`schema.sql`](schema.sql). Load it after exactly-once-webhooks' own
 `schema.sql`, which creates the `idempotency_keys` table.
 
-## Files
+</details>
+
+<details>
+<summary><a name="files"></a><b>Files</b></summary>
 
 | File | What it does |
 |---|---|
@@ -129,9 +172,12 @@ The schema is in [`schema.sql`](schema.sql). Load it after exactly-once-webhooks
 | `schema.sql` | Tables for the Postgres path. |
 | `src/clients.ts` | CRM and chat interfaces, plus fakes that can be scripted to fail. |
 | `src/server.ts` | `node:http` server on `POST /webhooks/payments`, raw body, 256 KB limit. |
-| `test/` | 56 tests, `node:test`. 21 of them need Postgres. |
+| `test/` | 57 tests, `node:test`. 21 of them need Postgres. |
 
-## Run it
+</details>
+
+<details>
+<summary><a name="run-it"></a><b>Run it</b></summary>
 
 Node 22.18 or newer runs the TypeScript directly. The Postgres path needs Postgres 13 or newer.
 The memory path imports nothing outside Node. `exactly-once-webhooks` is a package dependency
@@ -152,7 +198,10 @@ How the pipeline stays correct under failure — the crash window, why the chat 
 is deliberately the last step, the dead-letter/202 reasoning, and a failure model
 with what this does **not** handle — is in [`DESIGN.md`](DESIGN.md).
 
-## What the tests prove
+</details>
+
+<details>
+<summary><a name="what-the-tests-prove"></a><b>What the tests prove</b></summary>
 
 - A bad signature, a tampered body, a missing header and a stale timestamp are each rejected,
   and none of them writes anything.
@@ -197,7 +246,10 @@ dead-letter update, one at a time: the original stalled-sender tests still passe
 matching new test failed each time. Those original tests only fail if the status condition is
 removed too.
 
-## Limits
+</details>
+
+<details>
+<summary><a name="limits"></a><b>Limits</b></summary>
 
 - The default store is in memory, so a restart forgets which events were handled. The Postgres
   path keeps that record in the database.
@@ -239,6 +291,8 @@ removed too.
   replace the inline calls at higher volume.
 
 (These are expanded, with the failure model, in [`DESIGN.md`](DESIGN.md).)
+
+</details>
 
 ## Credits
 

@@ -4,11 +4,16 @@
 
 **When a "payment received" alert goes missing, nobody follows up. When it fires twice, two people chase the same customer.**
 
-This takes a payment webhook, updates the CRM and posts an alert to the team chat. If the CRM or chat is down, it saves the event so it can be finished later.
+![A customer pays while the team chat is down. The event is kept, a second delivery is ignored, and a replay posts one alert.](docs/demo.gif)
 
-![A forged request is refused. A real payment is saved while chat is down. A second delivery is ignored. A replay posts one alert without a second CRM write.](docs/demo.gif)
+*Real output of `npm run demo`, trimmed and slowed down. Drawings and captions added. The CRM and chat are stand-ins.*
 
-*Real output of `npm run demo`, slowed down, with captions added. The CRM and chat are stand-ins.*
+- **Refuses forged requests** before they touch anything.
+- **Ignores a repeat delivery:** no second CRM write, no second alert.
+- **Retries, then keeps the event** when the CRM or chat is down, so it can be replayed.
+- **Picks up where it stopped:** a replay skips the steps that already worked.
+
+**Gaps to know about.** If the chat app posts the alert but its reply never arrives, the retry can post it again. By default events are kept in memory, so a crash or restart loses any event still being handled or waiting for a replay, and forgets which ones were already handled; a [Postgres version](#the-postgres-path) keeps both, as long as you run its `drainPending()` on a schedule. See [Limits](#limits).
 
 ## Try it
 
@@ -18,16 +23,7 @@ cd webhook-crm-alert
 npm run demo
 ```
 
-Node.js 22.18 or newer. No accounts, keys or install needed for the demo.
-
-## What it does
-
-- **Refuses forged requests** before they touch anything.
-- **Handles a repeat delivery once:** no second CRM write, no second alert.
-- **Retries when the CRM or chat is down**, then saves the event so it can be replayed.
-- **Picks up where it stopped:** a replay skips the steps that already worked.
-
-The main gap: if the chat app posts the alert but its answer is lost, the alert can show twice. By default events are kept in memory; a [Postgres version](#the-postgres-path) survives a crash. See [Limits](#limits).
+Needs Node.js 22.18+. No accounts, keys or install.
 
 ## More detail
 

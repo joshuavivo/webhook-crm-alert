@@ -17,7 +17,7 @@
   "devDependencies": {
     "@types/node": "^22.20.8",
     "pg": "^8.23.1",
-    "typescript": "^7.0.2"
+    "typescript": "^7.1.2"
   },
   "dependencies": {
     "exactly-once-webhooks": "^0.10.2"

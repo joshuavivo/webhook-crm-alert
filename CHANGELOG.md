@@ -73,6 +73,9 @@ Notable changes. Format follows [Keep a Changelog](https://keepachangelog.com/en
   test 60 seconds, which reports the stuck test as failed, and the workflow job 15 minutes,
   which ends a run whose process still does not exit.
   The suite takes a few seconds.
+- **`exactly-once-webhooks` bumped to `^0.11.2`** (from `^0.10.2`). The Postgres schema is
+  unchanged and this repo uses none of the new functions. A lock timeout raised by the
+  effect's own statements now keeps its original Postgres error.
 - **`exactly-once-webhooks` bumped to `^0.10.2`.** Serialization errors under REPEATABLE READ /
   SERIALIZABLE no longer surface to racing callers. This repo uses the default isolation
   level, so its behaviour is unchanged; the full suite passes against a real Postgres.
